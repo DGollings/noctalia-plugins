@@ -6,6 +6,7 @@ source layout: one directory per plugin and a generated `catalog.toml`.
 | Plugin | Description |
 | --- | --- |
 | [Quick Settings](quick-settings/) | GNOME-style quick settings: sliders, toggles with submenus, media, and optional upcoming events and system graphs. |
+| [Niri Workspace Columns](niri-workspace-columns/) | Workspace pills with the active workspace's columns beneath: focused, on screen, or scrolled off screen. |
 
 ## Install
 

@@ -1,0 +1,54 @@
+# Niri Workspace Columns: the workspace pills of Noctalia's built-in widget,
+# with the active workspace's columns in a strip beneath its pill.
+#
+# service.luau is adapted from the Niri Ribbon plugin's compositor service
+# (luochen1990/niri-ribbon by luochen1990 and thatonecalculator, MIT).
+id = "dgollings/niri-workspace-columns"
+name = "Niri Workspace Columns"
+version = "1.0.0"
+plugin_api = 43
+author = "dgollings"
+license = "MIT"
+dependencies = ["niri"]
+icon = "layout-columns"
+description = "Workspace pills with the active workspace's columns beneath: focused, on screen, or scrolled off screen."
+tags = ["bar", "indicator", "niri"]
+
+[[service]]
+id = "compositor"
+entry = "service.luau"
+
+[[widget]]
+id = "workspaces"
+entry = "workspaces.luau"
+
+  # niri 26.04 and older don't report where columns sit on screen, so the
+  # widget estimates it the way niri scrolls; these should match niri's
+  # layout config. Unused with a niri that reports the positions.
+  [[widget.setting]]
+  key = "gaps"
+  type = "int"
+  label_key = "settings.gaps.label"
+  description_key = "settings.gaps.description"
+  default = 16
+  min = 0
+  max = 64
+
+  [[widget.setting]]
+  key = "center_focused_column"
+  type = "select"
+  label_key = "settings.center_focused_column.label"
+  description_key = "settings.center_focused_column.description"
+  default = "never"
+  options = [
+    { value = "never", label_key = "settings.center_focused_column.options.never" },
+    { value = "always", label_key = "settings.center_focused_column.options.always" },
+    { value = "on-overflow", label_key = "settings.center_focused_column.options.on_overflow" },
+  ]
+
+  [[widget.setting]]
+  key = "always_center_single_column"
+  type = "bool"
+  label_key = "settings.always_center_single_column.label"
+  description_key = "settings.always_center_single_column.description"
+  default = false

@@ -1,0 +1,26 @@
+{
+  "errors": {
+    "no_events": "Unable to subscribe to niri events",
+    "no_niri": "niri not found in PATH"
+  },
+  "name": "Niri Workspace Columns",
+  "settings": {
+    "always_center_single_column": {
+      "description": "As niri's always-center-single-column. Only used with niri 26.04 or older, which doesn't report where columns sit on screen.",
+      "label": "Always center a single column"
+    },
+    "center_focused_column": {
+      "description": "As niri's center-focused-column. Only used with niri 26.04 or older, which doesn't report where columns sit on screen.",
+      "label": "Center focused column",
+      "options": {
+        "always": "Always",
+        "never": "Never",
+        "on_overflow": "On overflow"
+      }
+    },
+    "gaps": {
+      "description": "As niri's layout gaps, in logical pixels. Only used with niri 26.04 or older, which doesn't report where columns sit on screen.",
+      "label": "Gaps"
+    }
+  }
+}
