@@ -1,0 +1,110 @@
+{
+  "bluetooth": {
+    "devices": {
+      "one": "{count} device",
+      "other": "{count} devices"
+    },
+    "empty": "No paired devices",
+    "off": "Bluetooth is off",
+    "settings": "Bluetooth Settings",
+    "title": "Bluetooth"
+  },
+  "caffeine": {
+    "on": "Screen stays on",
+    "title": "Caffeine"
+  },
+  "dnd": {
+    "title": "Do Not Disturb"
+  },
+  "events": {
+    "all_day": "{day} · All day",
+    "join": "Join",
+    "no_title": "(No title)",
+    "now": "Now · until {time}",
+    "range": "{day} {from} – {to}",
+    "today": "Today",
+    "tomorrow": "Tomorrow",
+    "weekday": {
+      "1": "Mon",
+      "2": "Tue",
+      "3": "Wed",
+      "4": "Thu",
+      "5": "Fri",
+      "6": "Sat",
+      "7": "Sun"
+    }
+  },
+  "header": {
+    "lock": "Lock",
+    "power": "Power Off / Log Out",
+    "screenshot": "Screenshot",
+    "settings": "Settings"
+  },
+  "media": {
+    "unknown": "Unknown"
+  },
+  "network": {
+    "empty": "No network devices",
+    "searching": "Searching for networks…",
+    "settings": "Network Settings",
+    "title": "Network",
+    "wifi": "Wi-Fi",
+    "wifi_off": "Wi-Fi is off",
+    "wired": "Wired"
+  },
+  "night_light": {
+    "title": "Night Light"
+  },
+  "power": {
+    "balanced": "Balanced",
+    "performance": "Performance",
+    "power_saver": "Power Saver",
+    "settings": "Power Settings",
+    "title": "Power Mode"
+  },
+  "settings": {
+    "show_events": {
+      "description": "Your next two calendar events of the coming week under the toggles, with a join button for meeting links (from Noctalia's calendar sync)",
+      "label": "Up Next"
+    },
+    "show_system": {
+      "description": "CPU, memory, GPU and network graphs of the last minute at the bottom of the panel (sampled once a second while on)",
+      "label": "System Graphs"
+    }
+  },
+  "sound": {
+    "analog": "Analog output",
+    "empty": "No outputs",
+    "hdmi": "HDMI",
+    "pro": "Pro audio",
+    "settings": "Sound Settings",
+    "spdif": "Digital output (S/PDIF)",
+    "surround": "Analog surround",
+    "title": "Sound Output"
+  },
+  "state": {
+    "cable_unplugged": "Cable unplugged",
+    "connect_failed": "Couldn't connect",
+    "connected": "Connected",
+    "connecting": "Connecting…",
+    "disconnected": "Disconnected",
+    "disconnecting": "Disconnecting…",
+    "not_connected": "Not connected",
+    "off": "Off",
+    "on": "On",
+    "saved": "Saved"
+  },
+  "submenu": {
+    "empty": "Nothing here",
+    "more": {
+      "one": "{count} more",
+      "other": "{count} more"
+    }
+  },
+  "system": {
+    "cpu": "CPU",
+    "gpu": "GPU",
+    "memory": "Memory",
+    "network": "Network"
+  }
+}

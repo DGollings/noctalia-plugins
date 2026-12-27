@@ -1,0 +1,48 @@
+# Quick Settings: a GNOME-style quick-settings menu for the bar's status area.
+# Sliders and toggle pills with in-place submenus; the submenus' "… Settings"
+# rows open the control center's pages. See README.md and panel.luau.
+id = "dgollings/quick-settings"
+name = "Quick Settings"
+version = "1.0.0"
+plugin_api = 56
+author = "dgollings"
+license = "MIT"
+# Each part degrades on its own when its tool is missing (its pill or submenu
+# shows nothing / Off); see README.md "Requirements".
+dependencies = ["wpctl", "nmcli", "bluetoothctl", "powerprofilesctl", "xdg-open"]
+icon = "adjustments-horizontal"
+description = "GNOME-style quick settings: sliders, toggles with submenus, media, and optional upcoming events and system graphs."
+tags = ["panel", "service", "system", "audio", "network"]
+
+[[panel]]
+id = "panel"
+entry = "panel.luau"
+width = 440
+# Fits its contents (sliders, pills, an open submenu, the media row while
+# something plays).
+height = "content"
+max_height = 1000 # room for an open submenu and the system graphs
+placement = "floating"
+position = "top_right"
+open_near_click = true
+dismiss_on_outside_click = true
+
+# Samples system stats in the background while show_system is on, so the
+# graphs are already filled when the panel opens.
+[[service]]
+id = "sampler"
+entry = "service.luau"
+
+[[setting]]
+key = "show_system"
+type = "bool"
+label_key = "settings.show_system.label"
+description_key = "settings.show_system.description"
+default = false
+
+[[setting]]
+key = "show_events"
+type = "bool"
+label_key = "settings.show_events.label"
+description_key = "settings.show_events.description"
+default = false

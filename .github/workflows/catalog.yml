@@ -1,0 +1,50 @@
+name: Update catalog
+
+on:
+  push:
+    branches:
+      - main
+    paths-ignore:
+      - catalog.toml
+      - '.**'
+      - README.md
+      - LICENSE
+  workflow_dispatch:
+
+concurrency:
+  group: catalog-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  update-catalog:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          # Release rows walk each plugin.toml's history.
+          fetch-depth: 0
+
+      - name: Rebuild catalog
+        # The plugin store's generator, pinned. It finds the repository root
+        # from its own path, so it runs from the same place as upstream.
+        env:
+          GENERATOR: https://raw.githubusercontent.com/noctalia-dev/community-plugins/2aa247e8fcfee57e520048e02eca3e33dfebfe67/.github/workflows/scripts/update-catalog.py
+        run: |
+          mkdir -p .github/workflows/scripts
+          curl -fsSL "$GENERATOR" -o .github/workflows/scripts/update-catalog.py
+          python3 .github/workflows/scripts/update-catalog.py
+
+      - name: Commit catalog
+        run: |
+          git add catalog.toml
+          if git diff --cached --quiet; then
+            echo "catalog.toml is up to date"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git commit -m "chore: update plugin catalog [skip ci]"
+          git push
