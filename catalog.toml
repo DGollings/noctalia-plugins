@@ -20,3 +20,16 @@ icon = "adjustments-horizontal"
 description = "GNOME-style quick settings: sliders, toggles with submenus, media, and optional upcoming events and system graphs."
 plugin_api = 56
 tags = ["panel", "service", "system", "audio", "network"]
+
+[[plugin]]
+id = "dgollings/niri-workspace-columns"
+name = "Niri Workspace Columns"
+version = "1.0.0"
+updated_at = 1798386760
+added_at = 1798386760
+author = "dgollings"
+license = "MIT"
+icon = "layout-columns"
+description = "Workspace pills with the active workspace's columns beneath: focused, on screen, or scrolled off screen."
+plugin_api = 43
+tags = ["bar", "indicator", "niri"]
