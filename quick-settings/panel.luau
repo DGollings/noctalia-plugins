@@ -761,7 +761,7 @@ local function header()
       paddingH = 12,
       gap = 6,
       align = "center",
-      fill = st.hovered == "battery" and "on_surface/0.14" or "on_surface/0.08",
+      fill = st.hovered == "battery" and "surface_container_high/0.85" or "surface_container/0.75",
       radius = radius(19),
       onClick = function()
         openPage("power")
@@ -820,7 +820,7 @@ local function pill(p)
   if p.active then
     bg = hov and "primary/0.88" or "primary"
   else
-    bg = hov and "on_surface/0.14" or "on_surface/0.08"
+    bg = hov and "surface_container_high/0.85" or "surface_container/0.75"
   end
 
   local text = {}
@@ -941,7 +941,7 @@ local function submenu(sm)
       openPage(sm.page)
     end,
   }))
-  return ui.column({ gap = 4, padding = 8, fill = "on_surface/0.05", radius = radius(18) }, children)
+  return ui.column({ gap = 4, padding = 8, fill = "surface_container/0.75", radius = radius(18) }, children)
 end
 
 local function powerMenu()
@@ -1181,7 +1181,7 @@ local function mediaRow()
   if artists ~= "" then
     push(text, ui.label({ text = artists, fontSize = 12, color = "on_surface_variant", maxLines = 1, maxWidth = 190 }))
   end
-  return ui.row({ gap = 12, padding = 10, align = "center", fill = "on_surface/0.06", radius = radius(18) }, {
+  return ui.row({ gap = 12, padding = 10, align = "center", fill = "surface_container/0.75", radius = radius(18) }, {
     ui.row({
       key = "media",
       flexGrow = 1,
@@ -1320,7 +1320,7 @@ local function eventsCard()
       onHover = onHover,
     }, children))
   end
-  return ui.column({ gap = 2, padding = 6, fill = "on_surface/0.06", radius = radius(18) }, rows)
+  return ui.column({ gap = 2, padding = 6, fill = "surface_container/0.75", radius = radius(18) }, rows)
 end
 
 -- ── system graphs (setting show_system; data from service.luau) ────────────
@@ -1395,7 +1395,7 @@ local function graphTile(t)
     gap = 4,
     paddingH = 12,
     paddingV = 8,
-    fill = st.hovered == t.key and "on_surface/0.1" or "on_surface/0.06",
+    fill = st.hovered == t.key and "surface_container_high/0.85" or "surface_container/0.75",
     radius = radius(14),
     onClick = function()
       openPage("system")

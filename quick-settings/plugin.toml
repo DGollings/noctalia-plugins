@@ -3,7 +3,7 @@
 # rows open the control center's pages. See README.md and panel.luau.
 id = "dgollings/quick-settings"
 name = "Quick Settings"
-version = "1.0.0"
+version = "1.0.1"
 plugin_api = 56
 author = "dgollings"
 license = "MIT"
