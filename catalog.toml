@@ -11,8 +11,8 @@
 [[plugin]]
 id = "dgollings/quick-settings"
 name = "Quick Settings"
-version = "1.0.0"
-updated_at = 1798385135
+version = "1.0.1"
+updated_at = 1798475519
 added_at = 1798385135
 author = "dgollings"
 license = "MIT"
