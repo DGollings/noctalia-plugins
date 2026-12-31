@@ -1,0 +1,35 @@
+# Niri Workspace Sidebar: GNOME-style workspace thumbnails beside niri's
+# overview. Drag a window onto any workspace, however far away, between two
+# workspaces (a new one) or between columns.
+#
+# niri gives no client pointer focus while it drags a window itself, so the
+# drag starts in the sidebar: the thumbnails hold a tile per window.
+id = "dgollings/niri-workspace-sidebar"
+name = "Niri Workspace Sidebar"
+version = "0.1.0"
+plugin_api = 56
+author = "dgollings"
+license = "MIT"
+dependencies = ["niri"]
+icon = "layout-sidebar"
+description = "Workspace thumbnails beside niri's overview: drag a window to any workspace, a new one in between, or between columns."
+tags = ["panel", "service", "niri"]
+
+# Persistent: no click shield and no keyboard grab, so the overview keeps
+# its keys (typing, arrows) and its clicks while the sidebar is up. The
+# service opens and closes it with the overview.
+[[panel]]
+id = "sidebar"
+entry = "sidebar.luau"
+width = 480
+height = "fill"
+placement = "floating"
+position = "center_left"
+layer = "overlay"
+persistent = true
+dismiss_on_outside_click = false
+keyboard_focus = "none"
+
+[[service]]
+id = "overview"
+entry = "service.luau"

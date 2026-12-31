@@ -1,0 +1,9 @@
+{
+  "errors": {
+    "no_events": "Unable to subscribe to niri events"
+  },
+  "name": "Niri Workspace Sidebar",
+  "sidebar": {
+    "new_workspace": "new workspace"
+  }
+}
