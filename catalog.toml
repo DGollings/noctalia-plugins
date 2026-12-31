@@ -33,3 +33,16 @@ icon = "layout-columns"
 description = "Workspace pills with the active workspace's columns beneath: focused, on screen, or scrolled off screen."
 plugin_api = 43
 tags = ["bar", "indicator", "niri"]
+
+[[plugin]]
+id = "dgollings/niri-workspace-sidebar"
+name = "Niri Workspace Sidebar"
+version = "0.1.0"
+updated_at = 1798720105
+added_at = 1798720105
+author = "dgollings"
+license = "MIT"
+icon = "layout-sidebar"
+description = "Workspace thumbnails beside niri's overview: drag a window to any workspace, a new one in between, or between columns."
+plugin_api = 56
+tags = ["panel", "service", "niri"]
