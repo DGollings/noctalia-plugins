@@ -6,7 +6,9 @@
 --   MODEL  { overview = bool, outputs = { [connector] = { width, height,
 --            workspaces = { ws, ... } } } }, workspaces in niri's order,
 --            each with its tiled columns and floating windows. A window's
---            `thumb` is the path of its latest preview, when there is one.
+--            `thumb` is the path of its latest preview, when there is one,
+--            `prevThumb` the one before it, kept for a round (the sidebar
+--            draws it under the latest, see sidebar.luau's preview).
 --   OPEN   true while the sidebar is open; the sidebar sets it.
 --   MODEL.canPlace  the running niri has `move-column-to-index --window-id`
 --            (a local patch for now), so the sidebar can drop a window at a
@@ -43,6 +45,7 @@ local enabled = noctalia.compositor.name() == "niri"
 
 local thumbDir = nil
 local thumbs = {} -- window id -> preview path
+local prevThumbs = {} -- window id -> the preview before that, still on disk
 local thumbSeq = 0
 local captureInFlight = false
 local lastCapture = -THUMB_REFRESH_MS
@@ -130,7 +133,7 @@ local function buildOutput(name, out)
     if ws then
       local tile = { id = win.id, app_id = win.app_id, title = win.title, w = win.w or 0,
         h = win.h or 0, focused = win.focused, urgent = win.urgent, in_view = win.in_view, row = win.row or 0,
-        thumb = thumbs[win.id] }
+        thumb = thumbs[win.id], prevThumb = prevThumbs[win.id] }
       if win.floating or not win.column then
         ws.floating[#ws.floating + 1] = tile
       else
@@ -212,9 +215,11 @@ end
 -- ── Previews ──────────────────────────────────────────────────────────────
 
 local function dropThumb(id)
-  if thumbs[id] then
-    noctalia.removeFile(thumbs[id])
-    thumbs[id] = nil
+  for _, t in ipairs({ thumbs, prevThumbs }) do
+    if t[id] then
+      noctalia.removeFile(t[id])
+      t[id] = nil
+    end
   end
 end
 
@@ -243,7 +248,8 @@ local function capture(now)
     for _, job in ipairs(jobs) do
       if noctalia.fileExists(job.file) then
         if windows[job.id] then
-          dropThumb(job.id)
+          if prevThumbs[job.id] then noctalia.removeFile(prevThumbs[job.id]) end
+          prevThumbs[job.id] = thumbs[job.id]
           thumbs[job.id] = job.file
           any = true
         else

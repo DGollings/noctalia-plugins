@@ -21,8 +21,8 @@ workspaces for a new one there, or between two columns to place it exactly.
   toplevel capture source). Without them, tiles show app icons.
 - Dropping a window between columns needs a niri whose
   `move-column-to-index` action takes `--window-id`. No niri release has it
-  yet. Without it, the column gaps stay hidden and a drop on a thumbnail moves
-  the window to that workspace.
+  yet. Without it, the column gaps stay hidden and a whole workspace takes a
+  drop: the window moves there, where niri puts it.
 
 ## Usage
 
@@ -32,12 +32,17 @@ focus, so typing and arrow keys still go to the overview.
 
 - Click a thumbnail to go to its workspace, a window tile to focus it.
 - Drag a window tile:
-  - onto a workspace's label, to move the window there;
+  - anywhere onto a workspace with windows, its label included: the nearest
+    gap between two columns lights up, and the window becomes a column at
+    that spot, also within its own workspace. Stacked windows leave their
+    column, floating windows are tiled;
+  - onto an empty workspace: it lights up, and the window moves there;
   - into the gap between two workspaces, to move it onto a new workspace
-    right there (the empty last workspace is the new one at the end);
-  - into a thumbnail, to the gap between two columns that lights up, to make
-    it a column at that spot, also within its own workspace. Stacked windows
-    leave their column, floating windows are tiled.
+    right there (the empty last workspace is the new one at the end).
+
+What lights up is where the window lands. Where a drop would change nothing
+(the window's own workspace and column, the gaps around a workspace it is
+alone on) nothing lights up, and letting go there does nothing.
 
 The sidebar is meant to open with the overview, but it can also be toggled
 by hand:

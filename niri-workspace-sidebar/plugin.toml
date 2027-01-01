@@ -6,7 +6,7 @@
 # drag starts in the sidebar: the thumbnails hold a tile per window.
 id = "dgollings/niri-workspace-sidebar"
 name = "Niri Workspace Sidebar"
-version = "0.1.0"
+version = "0.2.0"
 plugin_api = 56
 author = "dgollings"
 license = "MIT"
