@@ -114,7 +114,9 @@ local function publish()
   end
   local count = {}
   for _, win in pairs(windows) do
-    count[win.workspace_id] = (count[win.workspace_id] or 0) + 1
+    -- A window being dragged belongs to no workspace until it is dropped.
+    local id = win.workspace_id
+    if id ~= nil then count[id] = (count[id] or 0) + 1 end
   end
   for _, ws in pairs(workspaces) do
     local view = views[ws.output]

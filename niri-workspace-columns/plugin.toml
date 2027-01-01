@@ -5,7 +5,7 @@
 # (luochen1990/niri-ribbon by luochen1990 and thatonecalculator, MIT).
 id = "dgollings/niri-workspace-columns"
 name = "Niri Workspace Columns"
-version = "1.0.0"
+version = "1.0.1"
 plugin_api = 43
 author = "dgollings"
 license = "MIT"
