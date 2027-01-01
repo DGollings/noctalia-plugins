@@ -37,8 +37,8 @@ tags = ["bar", "indicator", "niri"]
 [[plugin]]
 id = "dgollings/niri-workspace-sidebar"
 name = "Niri Workspace Sidebar"
-version = "0.1.0"
-updated_at = 1798720105
+version = "0.2.0"
+updated_at = 1798816317
 added_at = 1798720105
 author = "dgollings"
 license = "MIT"
