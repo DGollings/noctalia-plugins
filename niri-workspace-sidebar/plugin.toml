@@ -2,11 +2,12 @@
 # overview. Drag a window onto any workspace, however far away, between two
 # workspaces (a new one) or between columns.
 #
-# niri gives no client pointer focus while it drags a window itself, so the
-# drag starts in the sidebar: the thumbnails hold a tile per window.
+# niri does all the dragging, with patches (see README): a tile dragged out of
+# the sidebar is handed to niri, and niri gives the sidebar the pointer while
+# a dragged window is over it.
 id = "dgollings/niri-workspace-sidebar"
 name = "Niri Workspace Sidebar"
-version = "0.2.0"
+version = "0.3.0"
 plugin_api = 56
 author = "dgollings"
 license = "MIT"

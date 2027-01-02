@@ -10,20 +10,36 @@
 --            `prevThumb` the one before it, kept for a round (the sidebar
 --            draws it under the latest, see sidebar.luau's preview).
 --   OPEN   true while the sidebar is open; the sidebar sets it.
+--   MODEL.drag  id of a window niri is dragging (a niri patch, see
+--            below); the model holds still meanwhile.
+--   DROP   { id, seq }: niri says that window was dropped on a Noctalia panel.
 --   MODEL.canPlace  the running niri has `move-column-to-index --window-id`
 --            (a local patch for now), so the sidebar can drop a window at a
 --            column position. Asked of the compositor's own binary, found
 --            through the pid in $NIRI_SOCKET: the `niri` on PATH can be newer
 --            than the running compositor, and an older one would ignore the
 --            unknown `window_id` and move the focused column instead.
+--   MODEL.canDrag  the running niri has `interactive-move-window` (another
+--            local patch), so a tile dragged in the sidebar becomes niri's
+--            own drag of its window (see sidebar.luau's handOff).
 --
 -- Previews: while the overview is open, `grim -T <window id>` captures each
 -- window (niri's toplevel identifiers are its window ids) as a small JPEG in
 -- $XDG_RUNTIME_DIR. That needs a niri with the ext-image-copy-capture
 -- toplevel source (newer than 26.04); without it, or without grim, the
 -- sidebar shows app icons.
+--
+-- Drags: niri drags every window, whether from the overview or from a tile
+-- (handed over, see MODEL.canDrag). A niri patch (WindowDragChanged and
+-- WindowDroppedOnLayer events, niri-patches/2-window-drop-on-layer.patch)
+-- lets the window reach the sidebar: it gets the pointer over it, and a
+-- window let go there goes back where it was, for the sidebar to move.
+-- The model stays as it was when the drag started, so the sidebar shows,
+-- and drops into, the layout the window goes back to (niri takes the
+-- window out while dragging it, and removes a workspace it leaves empty).
 local MODEL = "niri-workspace-sidebar.model"
 local OPEN = "niri-workspace-sidebar.open"
+local DROP = "niri-workspace-sidebar.drop"
 local PANEL = "dgollings/niri-workspace-sidebar:sidebar"
 
 local BATCH_MS = 33 -- coalesces bursts of layout events into one publish
@@ -52,6 +68,9 @@ local lastCapture = -THUMB_REFRESH_MS
 local captureFailed = false -- the last round produced nothing: retry on the next overview
 local canCapture = enabled and noctalia.commandExists("grim")
 local canPlace = false
+local canDrag = false
+local dragId = nil -- a window niri is dragging (the model holds still meanwhile)
+local dropSeq = 0
 
 local function finite(v)
   return type(v) == "number" and v == v and math.abs(v) < math.huge
@@ -163,7 +182,9 @@ local function buildOutput(name, out)
 end
 
 local function publish()
-  local model = { overview = overview, canPlace = canPlace, outputs = {} }
+  local shown = noctalia.state.get(MODEL)
+  if dragId and type(shown) == "table" and shown.drag == dragId then return end -- holding still
+  local model = { overview = overview, canPlace = canPlace, canDrag = canDrag, drag = dragId, outputs = {} }
   for name, out in pairs(outputs) do
     model.outputs[name] = buildOutput(name, out)
   end
@@ -197,17 +218,21 @@ local function quote(s)
   return "'" .. string.gsub(s, "'", "'\\''") .. "'"
 end
 
--- See MODEL.canPlace above. A binary gone from the store (after a GC) can't
--- run, which reads as "no".
-local function detectPlacement()
+-- See MODEL.canPlace and MODEL.canDrag above. A binary gone from the store
+-- (after a GC) can't run, which reads as "no".
+local function detectFeatures()
   local pid = string.match(noctalia.getenv("NIRI_SOCKET") or "", "%.(%d+)%.sock$")
   if not pid then return end
   local cmd = string.format(
-    "exe=$(readlink /proc/%s/exe) && \"$exe\" msg action move-column-to-index --help 2>/dev/null | grep -q -- --window-id",
+    "exe=$(readlink /proc/%s/exe) || exit 1; "
+      .. "\"$exe\" msg action move-column-to-index --help 2>/dev/null | grep -q -- --window-id && echo place; "
+      .. "\"$exe\" msg action interactive-move-window --help >/dev/null 2>&1 && echo drag; true",
     pid
   )
   noctalia.runAsync(cmd, function(result)
-    canPlace = result.exitCode == 0
+    local out = result.exitCode == 0 and result.stdout or ""
+    canPlace = string.find(out, "place", 1, true) ~= nil
+    canDrag = string.find(out, "drag", 1, true) ~= nil
     changed()
   end, 5000)
 end
@@ -328,6 +353,22 @@ local function onEvent(event, data)
     local ws = workspaces[data.id]
     if not ws then return end
     ws.urgent = data.urgent == true
+  elseif event == "WindowDragChanged" then
+    -- A drag starts: published at once, from the layout as it was before,
+    -- as niri reports the window leaving it only after this event. A drag
+    -- ends: published with the next batch, which has niri's report of
+    -- where the window went (back, for a drop on the sidebar).
+    dragId = type(data.id) == "number" and data.id or nil
+    if dragId then
+      publish()
+      return
+    end
+  elseif event == "WindowDroppedOnLayer" then
+    if data.namespace == "noctalia-panel" and type(data.id) == "number" then
+      dropSeq += 1
+      noctalia.state.set(DROP, { id = data.id, seq = dropSeq })
+    end
+    return
   elseif event == "OverviewOpenedOrClosed" then
     overview = data.is_open == true
     publish() -- right away: the sidebar closes itself on this
@@ -372,7 +413,7 @@ if enabled then
     end
   end
   noctalia.setUpdateInterval(BATCH_MS)
-  detectPlacement()
+  detectFeatures()
   if not noctalia.compositor.subscribe(nil, onEvent) then
     noctalia.notifyError(noctalia.tr("name"), noctalia.tr("errors.no_events"))
   end

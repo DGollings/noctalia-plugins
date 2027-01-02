@@ -1,0 +1,270 @@
+An action that moves a window with the pointer, taking over a client's press
+(applies on top of 2-window-drop-on-layer.patch, against niri main e311cec).
+
+    niri msg action interactive-move-window --id <window> [--ratio-x X] [--ratio-y Y]
+
+While a client holds the left button (its implicit grab), the action starts
+an interactive move of the window, as a drag in the overview would: the
+client gets a pointer leave, which ends its own drag, and the window follows
+the pointer right away, held at (X, Y) of its size (0.5 by default), without
+the usual rubberbanding. A move that starts over an overlay layer-shell
+surface hides the window there at once. Without such a press the action does
+nothing.
+
+The Noctalia plugin dgollings/niri-workspace-sidebar uses this to hand a
+window tile's drag over to niri, so a window dragged from the sidebar moves
+exactly as one dragged in the overview: dropped in the overview, or back on
+the sidebar (see 2-window-drop-on-layer.patch).
+
+Upstream: not submitted yet. https://github.com/niri-wm/niri/discussions/4804
+asks for the same action (same name) with a similar patch, which also
+activates the window and can open the overview, but starts the move only
+after 8 px of motion. To be proposed there together with
+2-window-drop-on-layer.patch.
+
+diff --git a/niri-config/src/binds.rs b/niri-config/src/binds.rs
+index 9a06f35..5ed21e9 100644
+--- a/niri-config/src/binds.rs
++++ b/niri-config/src/binds.rs
+@@ -366,6 +366,11 @@ pub enum Action {
+         window_id: u64,
+         index: usize,
+     },
++    #[knuffel(skip)]
++    InteractiveMoveWindow {
++        id: u64,
++        ratio: (f64, f64),
++    },
+     MoveWindowDown(#[knuffel(property(name = "focus"), default = true)] bool),
+     MoveWindowUp(#[knuffel(property(name = "focus"), default = true)] bool),
+     MoveWindowDownOrToWorkspaceDown,
+@@ -733,6 +738,14 @@ impl From<niri_ipc::Action> for Action {
+                 index,
+                 focus: _,
+             } => Self::MoveColumnToIndexById { window_id, index },
++            niri_ipc::Action::InteractiveMoveWindow {
++                id,
++                ratio_x,
++                ratio_y,
++            } => Self::InteractiveMoveWindow {
++                id,
++                ratio: (ratio_x, ratio_y),
++            },
+             niri_ipc::Action::MoveColumnLeftOrToMonitorLeft {} => {
+                 Self::MoveColumnLeftOrToMonitorLeft
+             }
+diff --git a/niri-ipc/src/lib.rs b/niri-ipc/src/lib.rs
+index 88c3a3e..4258524 100644
+--- a/niri-ipc/src/lib.rs
++++ b/niri-ipc/src/lib.rs
+@@ -561,6 +561,24 @@ pub enum Action {
+         #[cfg_attr(feature = "clap", arg(long, action = clap::ArgAction::Set, default_value_t = true))]
+         focus: bool,
+     },
++    /// Move a window with the pointer, taking over a left-button press that a client holds.
++    ///
++    /// For a drag that started on a client's own surface, such as a panel showing windows:
++    /// the window follows the pointer until the button is let go, as when dragged in the
++    /// overview, and the client gets a pointer leave. Does nothing without such a press.
++    InteractiveMoveWindow {
++        /// Id of the window to move.
++        #[cfg_attr(feature = "clap", arg(long))]
++        id: u64,
++        /// Where the pointer holds the window, as a fraction of its width (0 to 1).
++        #[serde(default = "default_half")]
++        #[cfg_attr(feature = "clap", arg(long, default_value_t = 0.5))]
++        ratio_x: f64,
++        /// Where the pointer holds the window, as a fraction of its height (0 to 1).
++        #[serde(default = "default_half")]
++        #[cfg_attr(feature = "clap", arg(long, default_value_t = 0.5))]
++        ratio_y: f64,
++    },
+     /// Move the focused window down in a column.
+     MoveWindowDown {
+         /// Whether the focus should follow the moved window.
+@@ -2475,6 +2493,10 @@ fn default_true() -> bool {
+     true
+ }
+ 
++fn default_half() -> f64 {
++    0.5
++}
++
+ fn default_position_change() -> PositionChange {
+     PositionChange::AdjustFixed(0.)
+ }
+diff --git a/src/input/mod.rs b/src/input/mod.rs
+index 18d9a11..21f3a6f 100644
+--- a/src/input/mod.rs
++++ b/src/input/mod.rs
+@@ -959,6 +959,36 @@ impl State {
+         }
+     }
+ 
++    /// Starts moving the window with IPC id `id` with the pointer, taking over the left-button
++    /// press a client holds (its implicit grab, the one grab with a focus), such as a drag that
++    /// started on a panel. The client gets a pointer leave, which ends its own drag.
++    fn interactive_move_window_from_client(&mut self, id: u64, ratio: (f64, f64)) {
++        let pointer = self.niri.seat.get_pointer().unwrap();
++        let Some(press) = pointer.grab_start_data() else {
++            return;
++        };
++        // A client's press grab lasts only while a button is held.
++        if press.focus.is_none() || press.button != 0x110 {
++            return;
++        }
++        let Some(window) = self.niri.find_window_by_id(MappedId::specific(id)) else {
++            return;
++        };
++        let start_data = PointerGrabStartData {
++            focus: None,
++            button: press.button,
++            location: pointer.current_location(),
++        };
++        let start_data = AnyStartData::Pointer(start_data);
++        let icon = CursorIcon::Grabbing;
++        let Some(mut grab) = MoveGrab::new(self, start_data, window, false, Some(icon)) else {
++            return;
++        };
++        if grab.begin_handed_off(self, ratio) {
++            pointer.set_grab(self, grab, SERIAL_COUNTER.next_serial(), Focus::Clear);
++        }
++    }
++
+     pub fn do_action(&mut self, action: Action, allow_when_locked: bool, time: InputTime) {
+         if self.niri.is_locked() && !(allow_when_locked || allowed_when_locked(&action)) {
+             return;
+@@ -1881,6 +1911,9 @@ impl State {
+                     self.niri.queue_redraw_all();
+                 }
+             }
++            Action::InteractiveMoveWindow { id, ratio } => {
++                self.interactive_move_window_from_client(id, ratio);
++            }
+             Action::FocusWorkspaceDown(skip_animation) => {
+                 self.niri.layout.switch_workspace_down(!skip_animation);
+                 self.maybe_warp_cursor_to_focus();
+diff --git a/src/input/move_grab.rs b/src/input/move_grab.rs
+index 1837724..01d59d0 100644
+--- a/src/input/move_grab.rs
++++ b/src/input/move_grab.rs
+@@ -87,6 +87,31 @@ impl MoveGrab {
+         })
+     }
+ 
++    /// Starts the move right away, for a press handed over from a client, such as a drag that
++    /// started on a panel: the window is far from the pointer, so it leaves the layout at once,
++    /// without rubberbanding, held at `ratio` of its size. The pointer may still be over the
++    /// panel, which then hides the window (see [`Self::update_drop_layer`]). The pointer may
++    /// also hold still, so this can't wait for its next motion.
++    pub fn begin_handed_off(&mut self, data: &mut State, ratio: (f64, f64)) -> bool {
++        if !self.begin_move(data) {
++            return false;
++        }
++        data.niri.layout.interactive_move_hand_off(ratio);
++        if let Some((output, pos_within_output)) = data.niri.output_under(self.last_location) {
++            let output = output.clone();
++            data.niri.layout.interactive_move_update(
++                &self.window,
++                Point::default(),
++                output,
++                pos_within_output,
++            );
++        }
++        let location = self.last_location;
++        self.update_drop_layer(data, location);
++        data.niri.queue_redraw_all();
++        true
++    }
++
+     pub fn is_move(&self) -> bool {
+         self.gesture == GestureState::Move
+     }
+diff --git a/src/layout/mod.rs b/src/layout/mod.rs
+index be7c0f8..c4c2231 100644
+--- a/src/layout/mod.rs
++++ b/src/layout/mod.rs
+@@ -418,6 +418,9 @@ enum InteractiveMoveState<W: LayoutElement> {
+         ///
+         /// This helps the pointer remain inside the window as it resizes.
+         pointer_ratio_within_window: (f64, f64),
++        /// Handed over from a client holding a press, far from the window: no rubberbanding,
++        /// the window leaves the layout on the first update.
++        handed_off: bool,
+     },
+     /// Moving; the window is no longer in the layout.
+     Moving(InteractiveMoveData<W>),
+@@ -2591,6 +2594,7 @@ impl<W: LayoutElement> Layout<W> {
+                     window_id,
+                     pointer_delta: _,
+                     pointer_ratio_within_window: _,
++                    handed_off: _,
+                 } => {
+                     assert!(
+                         self.has_window(window_id),
+@@ -4056,6 +4060,7 @@ impl<W: LayoutElement> Layout<W> {
+             window_id,
+             pointer_delta: Point::from((0., 0.)),
+             pointer_ratio_within_window,
++            handed_off: false,
+         });
+ 
+         for mon in self.monitors_mut() {
+@@ -4072,6 +4077,20 @@ impl<W: LayoutElement> Layout<W> {
+         true
+     }
+ 
++    /// Makes a starting interactive move one handed over from a client holding a press (see
++    /// [`InteractiveMoveState::Starting`]), holding the window at `ratio` of its size.
++    pub fn interactive_move_hand_off(&mut self, ratio: (f64, f64)) {
++        if let Some(InteractiveMoveState::Starting {
++            pointer_ratio_within_window,
++            handed_off,
++            ..
++        }) = &mut self.interactive_move
++        {
++            *pointer_ratio_within_window = (ratio.0.clamp(0., 1.), ratio.1.clamp(0., 1.));
++            *handed_off = true;
++        }
++    }
++
+     pub fn interactive_move_update(
+         &mut self,
+         window: &W::Id,
+@@ -4088,12 +4107,14 @@ impl<W: LayoutElement> Layout<W> {
+                 window_id,
+                 mut pointer_delta,
+                 pointer_ratio_within_window,
++                handed_off,
+             } => {
+                 if window_id != *window {
+                     self.interactive_move = Some(InteractiveMoveState::Starting {
+                         window_id,
+                         pointer_delta,
+                         pointer_ratio_within_window,
++                        handed_off,
+                     });
+                     return false;
+                 }
+@@ -4126,16 +4147,19 @@ impl<W: LayoutElement> Layout<W> {
+                         )
+                     })
+                     .unwrap();
+-                tile.interactive_move_offset = pointer_delta.upscale(factor);
++                if !handed_off {
++                    tile.interactive_move_offset = pointer_delta.upscale(factor);
++                }
+ 
+                 // Put it back to be able to easily return.
+                 self.interactive_move = Some(InteractiveMoveState::Starting {
+                     window_id: window_id.clone(),
+                     pointer_delta,
+                     pointer_ratio_within_window,
++                    handed_off,
+                 });
+ 
+-                if !is_floating && sq_dist < INTERACTIVE_MOVE_START_THRESHOLD {
++                if !is_floating && !handed_off && sq_dist < INTERACTIVE_MOVE_START_THRESHOLD {
+                     return true;
+                 }
+ 

@@ -1,0 +1,499 @@
+Window drops on layer-shell surfaces in the overview (applies on top of
+1-move-column-to-index-by-id.patch, against niri main e311cec).
+
+While a window is dragged in the overview, an overlay layer-shell surface
+under the pointer gets pointer motion, and the window is hidden there (no
+insert hint, no edge scrolling). Letting go over it puts the window back
+where the drag started, then the IPC event stream says so:
+
+- WindowDragChanged { id: Option<u64> }: a drag started (Some) or ended (None);
+- WindowDroppedOnLayer { id, namespace }: sent before the drag's end.
+
+The Noctalia plugin dgollings/niri-workspace-sidebar uses this to take
+windows dragged from the overview onto its workspace thumbnails.
+
+Upstream: not submitted yet. To be proposed together with
+3-interactive-move-window.patch in
+https://github.com/niri-wm/niri/discussions/4804, as the drop half.
+
+diff --git a/niri-ipc/src/lib.rs b/niri-ipc/src/lib.rs
+index 13b5366..88c3a3e 100644
+--- a/niri-ipc/src/lib.rs
++++ b/niri-ipc/src/lib.rs
+@@ -2048,6 +2048,25 @@ pub enum Event {
+         /// The new state of the overview.
+         is_open: bool,
+     },
++    /// A window drag in the layout started or ended.
++    ///
++    /// While a window is dragged, the layer-shell surface under the pointer gets pointer motion,
++    /// so it can show where a drop would go. Releasing over one ends the drag with
++    /// [`Event::WindowDroppedOnLayer`].
++    WindowDragChanged {
++        /// Id of the window being dragged, or `None` once the drag has ended.
++        id: Option<u64>,
++    },
++    /// A window drag ended over a layer-shell surface.
++    ///
++    /// niri has put the window back where the drag started; the layer-shell client decides what
++    /// happens to it. Sent before the [`Event::WindowDragChanged`] that ends the drag.
++    WindowDroppedOnLayer {
++        /// Id of the dropped window.
++        id: u64,
++        /// Namespace of the layer-shell surface it was dropped on.
++        namespace: String,
++    },
+     /// The configuration was reloaded.
+     ///
+     /// You will always receive this event when connecting to the event stream, indicating the last
+diff --git a/src/input/move_grab.rs b/src/input/move_grab.rs
+index b10db89..1837724 100644
+--- a/src/input/move_grab.rs
++++ b/src/input/move_grab.rs
+@@ -16,13 +16,21 @@ use smithay::input::touch::{
+ };
+ use smithay::input::{tablet, SeatHandler};
+ use smithay::output::Output;
++use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
+ use smithay::utils::{IsAlive, Logical, Point, SERIAL_COUNTER};
++use smithay::wayland::shell::wlr_layer::Layer as WlrLayer;
+ 
+ use crate::input::AnyStartData;
+ use crate::niri::State;
+ 
+ pub struct MoveGrab {
+     start_data: AnyStartData<State>,
++    /// IPC id of the moved window.
++    window_id: Option<u64>,
++    /// The overlay layer-shell surface under the pointer while moving in the overview: its
++    /// namespace, and its surface for pointer focus. It gets pointer motion during the move, and
++    /// a release over it puts the window back where it was and tells IPC clients of the drop.
++    drop_layer: Option<(String, Option<(WlSurface, Point<f64, Logical>)>)>,
+     start_output: Output,
+     start_pos_within_output: Point<f64, Logical>,
+     last_location: Point<f64, Logical>,
+@@ -54,8 +62,16 @@ impl MoveGrab {
+     ) -> Option<Self> {
+         let location = start_data.location();
+         let (output, pos_within_output) = state.niri.output_under(location)?;
++        let window_id = state
++            .niri
++            .layout
++            .windows()
++            .find(|(_, mapped)| mapped.window == window)
++            .map(|(_, mapped)| mapped.id().get());
+ 
+         Some(Self {
++            window_id,
++            drop_layer: None,
+             last_location: location,
+             start_data,
+             start_output: output.clone(),
+@@ -80,6 +96,7 @@ impl MoveGrab {
+     }
+ 
+     fn on_ungrab(&mut self, data: &mut State) {
++        let mut drag_ended = None;
+         let layout = &mut data.niri.layout;
+         match self.gesture {
+             GestureState::Recognizing => {
+@@ -100,7 +117,15 @@ impl MoveGrab {
+ 
+                 layout.activate_window(&self.window);
+             }
+-            GestureState::Move => layout.interactive_move_end(&self.window),
++            GestureState::Move => {
++                let returned = if self.drop_layer.is_some() {
++                    layout.interactive_move_return(&self.window)
++                } else {
++                    layout.interactive_move_end(&self.window);
++                    false
++                };
++                drag_ended = Some(returned);
++            }
+             GestureState::ViewOffset => {
+                 layout.view_offset_gesture_end(Some(false));
+             }
+@@ -112,6 +137,13 @@ impl MoveGrab {
+                 .set_cursor_image(CursorImageStatus::default_named());
+         }
+ 
++        if let (Some(returned), Some(id)) = (drag_ended, self.window_id) {
++            if let Some((namespace, _)) = self.drop_layer.take().filter(|_| returned) {
++                data.ipc_window_dropped_on_layer(id, namespace);
++            }
++            data.ipc_window_drag_changed(None);
++        }
++
+         // FIXME: only redraw the window output.
+         data.niri.queue_redraw_all();
+     }
+@@ -128,6 +160,10 @@ impl MoveGrab {
+ 
+         self.gesture = GestureState::Move;
+ 
++        if let Some(id) = self.window_id {
++            data.ipc_window_drag_changed(Some(id));
++        }
++
+         if !self.start_data.is_touch() {
+             data.niri
+                 .cursor_manager
+@@ -137,6 +173,40 @@ impl MoveGrab {
+         true
+     }
+ 
++    /// Updates [`Self::drop_layer`] for the pointer at `location` and returns the pointer focus.
++    fn update_drop_layer(
++        &mut self,
++        data: &mut State,
++        location: Point<f64, Logical>,
++    ) -> Option<(WlSurface, Point<f64, Logical>)> {
++        let mut drop_layer = None;
++        if self.gesture == GestureState::Move && data.niri.layout.is_overview_open() {
++            let under = data.niri.contents_under(location);
++            if let Some(layer) = under
++                .layer
++                .filter(|layer| layer.layer() == WlrLayer::Overlay)
++            {
++                drop_layer = Some((layer.namespace().to_owned(), under.surface));
++            }
++        }
++
++        let over = drop_layer.is_some();
++        if !over && self.drop_layer.is_some() && !self.start_data.is_touch() {
++            // The surface may have set its own cursor.
++            data.niri
++                .cursor_manager
++                .set_cursor_image(CursorImageStatus::Named(self.move_icon));
++        }
++        data.niri
++            .layout
++            .interactive_move_set_over_layer(&self.window, over);
++
++        self.drop_layer = drop_layer;
++        self.drop_layer
++            .as_ref()
++            .and_then(|(_, focus)| focus.clone())
++    }
++
+     fn begin_view_offset(&mut self, data: &mut State) -> bool {
+         let layout = &mut data.niri.layout;
+         let Some(ws_idx) = layout.workspaces().find_map(|(mon, ws_idx, ws)| {
+@@ -303,8 +373,10 @@ impl PointerGrab<State> for MoveGrab {
+         _focus: Option<(<State as SeatHandler>::PointerFocus, Point<f64, Logical>)>,
+         event: &MotionEvent,
+     ) {
+-        // While the grab is active, no client has pointer focus.
+-        handle.motion(data, None, event);
++        // While the grab is active, no client has pointer focus, except for an overlay layer-shell
++        // surface that a window being moved in the overview can be dropped on.
++        let focus = self.update_drop_layer(data, event.location);
++        handle.motion(data, focus, event);
+ 
+         self.new_location = event.location;
+ 
+@@ -321,8 +393,12 @@ impl PointerGrab<State> for MoveGrab {
+         _focus: Option<(<State as SeatHandler>::PointerFocus, Point<f64, Logical>)>,
+         event: &RelativeMotionEvent,
+     ) {
+-        // While the grab is active, no client has pointer focus.
+-        handle.relative_motion(data, None, event);
++        // While the grab is active, no client has pointer focus (see motion()).
++        let focus = self
++            .drop_layer
++            .as_ref()
++            .and_then(|(_, focus)| focus.clone());
++        handle.relative_motion(data, focus, event);
+ 
+         *self.relative_delta.get_or_insert_default() += event.delta;
+         self.event_timestamp = Some(Duration::from_micros(event.time.micros()));
+diff --git a/src/ipc/client.rs b/src/ipc/client.rs
+index 10830c9..3ec30e5 100644
+--- a/src/ipc/client.rs
++++ b/src/ipc/client.rs
+@@ -496,6 +496,13 @@ pub fn handle_msg(mut msg: Msg, json: bool, print_request: bool) -> anyhow::Resu
+                     Event::OverviewOpenedOrClosed { is_open: opened } => {
+                         println!("Overview toggled: {opened}");
+                     }
++                    Event::WindowDragChanged { id } => match id {
++                        Some(id) => println!("Window drag started: {id}"),
++                        None => println!("Window drag ended"),
++                    },
++                    Event::WindowDroppedOnLayer { id, namespace } => {
++                        println!("Window {id} dropped on layer surface {namespace}");
++                    }
+                     Event::ConfigLoaded { failed } => {
+                         let status = if failed {
+                             "with an error"
+diff --git a/src/ipc/server.rs b/src/ipc/server.rs
+index fa80d43..56f1ff9 100644
+--- a/src/ipc/server.rs
++++ b/src/ipc/server.rs
+@@ -1030,4 +1030,26 @@ impl State {
+         state.apply(event.clone());
+         server.send_event(event);
+     }
++
++    pub fn ipc_window_drag_changed(&mut self, id: Option<u64>) {
++        let Some(server) = &self.niri.ipc_server else {
++            return;
++        };
++        let mut state = server.event_stream_state.borrow_mut();
++
++        let event = Event::WindowDragChanged { id };
++        state.apply(event.clone());
++        server.send_event(event);
++    }
++
++    pub fn ipc_window_dropped_on_layer(&mut self, id: u64, namespace: String) {
++        let Some(server) = &self.niri.ipc_server else {
++            return;
++        };
++        let mut state = server.event_stream_state.borrow_mut();
++
++        let event = Event::WindowDroppedOnLayer { id, namespace };
++        state.apply(event.clone());
++        server.send_event(event);
++    }
+ }
+diff --git a/src/layout/mod.rs b/src/layout/mod.rs
+index 7e5d801..be7c0f8 100644
+--- a/src/layout/mod.rs
++++ b/src/layout/mod.rs
+@@ -451,6 +451,21 @@ struct InteractiveMoveData<W: LayoutElement> {
+     /// config overrides for the workspace where the move originated from. As soon as the window
+     /// moves over some different workspace though, this override will reset.
+     pub(self) workspace_config: Option<(WorkspaceId, niri_config::LayoutPart)>,
++    /// Where the window was when the move started, to put it back there.
++    pub(self) origin: Option<MoveOrigin>,
++    /// Whether the pointer is over a layer-shell surface that takes window drops: the window is
++    /// hidden, and neither insert hints nor edge scrolling follow the pointer.
++    pub(self) over_layer: bool,
++}
++
++/// Where an interactively moved window was before the move.
++#[derive(Debug, Clone)]
++struct MoveOrigin {
++    output: Output,
++    ws_id: WorkspaceId,
++    /// Index of the workspace, to recreate it if it was removed when the window left it.
++    ws_idx: usize,
++    position: InsertPosition,
+ }
+ 
+ #[derive(Debug)]
+@@ -2775,7 +2790,7 @@ impl<W: LayoutElement> Layout<W> {
+         if let Some(InteractiveMoveState::Moving(move_)) = &mut self.interactive_move {
+             move_.tile.advance_animations();
+ 
+-            if dnd_scroll.is_none() {
++            if dnd_scroll.is_none() && !move_.over_layer {
+                 dnd_scroll = Some((
+                     move_.output.clone(),
+                     move_.pointer_pos_within_output,
+@@ -3024,7 +3039,7 @@ impl<W: LayoutElement> Layout<W> {
+         let Some(InteractiveMoveState::Moving(move_)) = self.interactive_move.take() else {
+             unreachable!()
+         };
+-        if output.is_some_and(|out| &move_.output != out) {
++        if output.is_some_and(|out| &move_.output != out) || move_.over_layer {
+             self.interactive_move = Some(InteractiveMoveState::Moving(move_));
+             return;
+         }
+@@ -4153,6 +4168,38 @@ impl<W: LayoutElement> Layout<W> {
+                     }
+                 }
+ 
++                // Remember where the window is, so a drop on a layer-shell surface can put it back.
++                let origin = self.workspaces().find_map(|(mon, ws_idx, ws)| {
++                    if !ws.has_window(&window_id) {
++                        return None;
++                    }
++                    let position = if ws.is_floating(&window_id) {
++                        InsertPosition::Floating
++                    } else {
++                        ws.scrolling()
++                            .columns()
++                            .enumerate()
++                            .find_map(|(col_idx, col)| {
++                                let count = col.tiles().count();
++                                col.tiles()
++                                    .position(|(tile, _)| tile.window().id() == &window_id)
++                                    .map(|tile_idx| {
++                                        if count > 1 {
++                                            InsertPosition::InColumn(col_idx, tile_idx)
++                                        } else {
++                                            InsertPosition::NewColumn(col_idx)
++                                        }
++                                    })
++                            })?
++                    };
++                    Some(MoveOrigin {
++                        output: mon?.output().clone(),
++                        ws_id: ws.id(),
++                        ws_idx,
++                        position,
++                    })
++                });
++
+                 // Clear it before calling remove_window() to avoid running interactive_move_end()
+                 // in the middle of interactive_move_update() and the confusion that causes.
+                 self.interactive_move = None;
+@@ -4215,6 +4262,8 @@ impl<W: LayoutElement> Layout<W> {
+                     pointer_ratio_within_window,
+                     output_config,
+                     workspace_config,
++                    origin,
++                    over_layer: false,
+                 };
+ 
+                 if let Some((tile_pos, zoom)) = tile_pos {
+@@ -4285,14 +4334,24 @@ impl<W: LayoutElement> Layout<W> {
+     }
+ 
+     pub fn interactive_move_end(&mut self, window: &W::Id) {
++        self.interactive_move_finish(window, false);
++    }
++
++    /// Ends an interactive move by putting the window back where the move started, for a drop on
++    /// a layer-shell surface. Returns whether it went back.
++    pub fn interactive_move_return(&mut self, window: &W::Id) -> bool {
++        self.interactive_move_finish(window, true)
++    }
++
++    fn interactive_move_finish(&mut self, window: &W::Id, to_origin: bool) -> bool {
+         let Some(move_) = &self.interactive_move else {
+-            return;
++            return false;
+         };
+ 
+         let move_ = match move_ {
+             InteractiveMoveState::Starting { window_id, .. } => {
+                 if window_id != window {
+-                    return;
++                    return false;
+                 }
+ 
+                 let Some(InteractiveMoveState::Starting { window_id, .. }) =
+@@ -4325,13 +4384,13 @@ impl<W: LayoutElement> Layout<W> {
+                     }
+                 }
+ 
+-                return;
++                return false;
+             }
+             InteractiveMoveState::Moving(move_) => move_,
+         };
+ 
+         if window != move_.tile.window().id() {
+-            return;
++            return false;
+         }
+ 
+         let Some(InteractiveMoveState::Moving(mut move_)) = self.interactive_move.take() else {
+@@ -4358,6 +4417,7 @@ impl<W: LayoutElement> Layout<W> {
+ 
+         // Dragging in the overview shouldn't switch the workspace and so on.
+         let allow_to_activate_workspace = !self.overview_open;
++        let mut returned = false;
+ 
+         match &mut self.monitor_set {
+             MonitorSet::Normal {
+@@ -4365,6 +4425,18 @@ impl<W: LayoutElement> Layout<W> {
+                 active_monitor_idx,
+                 ..
+             } => {
++                let origin = move_
++                    .origin
++                    .clone()
++                    .filter(|_| to_origin)
++                    .and_then(|origin| {
++                        let mon_idx = monitors
++                            .iter()
++                            .position(|mon| mon.output == origin.output)?;
++                        Some((mon_idx, origin))
++                    });
++                returned = origin.is_some();
++
+                 let (mon, insert_ws, position, offset, zoom) =
+                     if let Some(mon) = monitors.iter_mut().find(|mon| mon.output == move_.output) {
+                         let zoom = mon.overview_zoom();
+@@ -4414,6 +4486,29 @@ impl<W: LayoutElement> Layout<W> {
+                         (mon, insert_ws, position, Some(ws_geo.loc), zoom)
+                     };
+ 
++                // Back where the move started instead, if asked: to the origin workspace, or to a
++                // new one at its index if it was removed when the window left it.
++                let (mon, insert_ws, position, offset, zoom) = match origin {
++                    Some((mon_idx, origin)) => {
++                        let mon = &mut monitors[mon_idx];
++                        let zoom = mon.overview_zoom();
++                        if let Some(ws_idx) = mon.idx_of_ws(origin.ws_id) {
++                            let offset = mon.workspaces_render_geo().nth(ws_idx).map(|geo| geo.loc);
++                            let insert_ws = InsertWorkspace::Existing(origin.ws_id);
++                            (mon, insert_ws, origin.position, offset, zoom)
++                        } else {
++                            let position = if move_.is_floating {
++                                InsertPosition::Floating
++                            } else {
++                                InsertPosition::NewColumn(0)
++                            };
++                            let ws_idx = origin.ws_idx.min(mon.workspaces.len() - 1);
++                            (mon, InsertWorkspace::NewAt(ws_idx), position, None, zoom)
++                        }
++                    }
++                    None => (mon, insert_ws, position, offset, zoom),
++                };
++
+                 let win_id = move_.tile.window().id().clone();
+                 let tile_render_loc = move_.tile_render_location(zoom);
+ 
+@@ -4451,6 +4546,8 @@ impl<W: LayoutElement> Layout<W> {
+                     }
+                     InsertPosition::Floating => {
+                         let mut tile = move_.tile;
++                        // Going back keeps the floating position from before the move.
++                        let origin_floating_pos = tile.floating_pos.filter(|_| returned);
+                         tile.floating_pos = None;
+ 
+                         match insert_ws {
+@@ -4473,6 +4570,10 @@ impl<W: LayoutElement> Layout<W> {
+                             }
+                         }
+ 
++                        if origin_floating_pos.is_some() {
++                            tile.floating_pos = origin_floating_pos;
++                        }
++
+                         // Set the floating size so it takes into account any window resizing that
+                         // took place during the move.
+                         if let Some(size) = tile.window().expected_size() {
+@@ -4537,6 +4638,18 @@ impl<W: LayoutElement> Layout<W> {
+                 );
+             }
+         }
++
++        returned
++    }
++
++    /// Sets whether the interactively moved window is over a layer-shell surface that takes window
++    /// drops.
++    pub fn interactive_move_set_over_layer(&mut self, window: &W::Id, over_layer: bool) {
++        if let Some(InteractiveMoveState::Moving(move_)) = &mut self.interactive_move {
++            if move_.tile.window().id() == window {
++                move_.over_layer = over_layer;
++            }
++        }
+     }
+ 
+     pub fn interactive_move_is_moving_above_output(&self, output: &Output) -> bool {
+@@ -5018,7 +5131,7 @@ impl<W: LayoutElement> Layout<W> {
+             return;
+         };
+ 
+-        if &move_.output != output {
++        if &move_.output != output || move_.over_layer {
+             return;
+         }
+ 

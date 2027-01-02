@@ -1,0 +1,159 @@
+niri: `move-column-to-index --window-id N` moves that window's column
+without focusing it (upstream only moves the focused column). The sidebar
+uses it to drop a window at a column position in any workspace.
+
+Upstream: not submitted. niri v26.12 gave columns their own IDs, and its
+release notes plan an `--id` argument for all column actions, which would
+replace this patch. Related: https://github.com/niri-wm/niri/discussions/2774
+and https://github.com/niri-wm/niri/discussions/4633 (the same patch, for
+the Noctalia dock).
+
+Made against niri main e311cec; apply with `patch -p1`.
+
+diff --git a/niri-config/src/binds.rs b/niri-config/src/binds.rs
+--- a/niri-config/src/binds.rs
++++ b/niri-config/src/binds.rs
+@@ -361,6 +361,11 @@
+         #[knuffel(argument)] usize,
+         #[knuffel(property(name = "focus"), default = true)] bool,
+     ),
++    #[knuffel(skip)]
++    MoveColumnToIndexById {
++        window_id: u64,
++        index: usize,
++    },
+     MoveWindowDown(#[knuffel(property(name = "focus"), default = true)] bool),
+     MoveWindowUp(#[knuffel(property(name = "focus"), default = true)] bool),
+     MoveWindowDownOrToWorkspaceDown,
+@@ -718,9 +723,16 @@
+             niri_ipc::Action::MoveColumnRight { focus } => Self::MoveColumnRight(focus),
+             niri_ipc::Action::MoveColumnToFirst { focus } => Self::MoveColumnToFirst(focus),
+             niri_ipc::Action::MoveColumnToLast { focus } => Self::MoveColumnToLast(focus),
+-            niri_ipc::Action::MoveColumnToIndex { index, focus } => {
+-                Self::MoveColumnToIndex(index, focus)
+-            }
++            niri_ipc::Action::MoveColumnToIndex {
++                window_id: None,
++                index,
++                focus,
++            } => Self::MoveColumnToIndex(index, focus),
++            niri_ipc::Action::MoveColumnToIndex {
++                window_id: Some(window_id),
++                index,
++                focus: _,
++            } => Self::MoveColumnToIndexById { window_id, index },
+             niri_ipc::Action::MoveColumnLeftOrToMonitorLeft {} => {
+                 Self::MoveColumnLeftOrToMonitorLeft
+             }
+diff --git a/niri-ipc/src/lib.rs b/niri-ipc/src/lib.rs
+--- a/niri-ipc/src/lib.rs
++++ b/niri-ipc/src/lib.rs
+@@ -542,6 +542,12 @@
+     MoveColumnRightOrToMonitorRight {},
+     /// Move the focused column to a specific index on its workspace.
+     MoveColumnToIndex {
++        /// Id of a window whose column to move.
++        ///
++        /// If `None`, uses the focused column. The column of another window moves on its own
++        /// workspace without changing focus.
++        #[cfg_attr(feature = "clap", arg(long))]
++        window_id: Option<u64>,
+         /// New index for the column.
+         ///
+         /// The index starts from 1 for the first column.
+diff --git a/src/input/mod.rs b/src/input/mod.rs
+--- a/src/input/mod.rs
++++ b/src/input/mod.rs
+@@ -1872,6 +1872,15 @@
+                 // FIXME: granular
+                 self.niri.queue_redraw_all();
+             }
++            Action::MoveColumnToIndexById { window_id, index } => {
++                let id = MappedId::specific(window_id);
++                if let Some(window) = self.niri.find_window_by_id(id) {
++                    // Focus stays put, so the cursor does too.
++                    self.niri.layout.move_column_with_window_to_index(&window, index);
++                    // FIXME: granular
++                    self.niri.queue_redraw_all();
++                }
++            }
+             Action::FocusWorkspaceDown(skip_animation) => {
+                 self.niri.layout.switch_workspace_down(!skip_animation);
+                 self.maybe_warp_cursor_to_focus();
+diff --git a/src/layout/mod.rs b/src/layout/mod.rs
+--- a/src/layout/mod.rs
++++ b/src/layout/mod.rs
+@@ -1897,6 +1897,21 @@
+         workspace.move_column_to_index(index, focus);
+     }
+ 
++    /// Moves the column containing `window` to `index` (1-based) on its own workspace, keeping
++    /// the focus on whichever column had it.
++    pub fn move_column_with_window_to_index(&mut self, window: &W::Id, index: usize) {
++        if let Some(InteractiveMoveState::Moving(move_)) = &self.interactive_move {
++            if window == move_.tile.window().id() {
++                return;
++            }
++        }
++
++        let Some(workspace) = self.workspaces_mut().find(|ws| ws.has_window(window)) else {
++            return;
++        };
++        workspace.move_column_with_window_to_index(window, index);
++    }
++
+     pub fn move_down(&mut self, focus: bool) {
+         let Some(workspace) = self.active_workspace_mut() else {
+             return;
+diff --git a/src/layout/scrolling.rs b/src/layout/scrolling.rs
+--- a/src/layout/scrolling.rs
++++ b/src/layout/scrolling.rs
+@@ -1707,6 +1707,31 @@
+         self.move_column_to(index.saturating_sub(1).min(self.columns.len() - 1), focus);
+     }
+ 
++    /// Moves the column containing `window` to `index` (1-based), keeping the active column.
++    pub fn move_column_with_window_to_index(&mut self, window: &W::Id, index: usize) {
++        let Some(col_idx) = self.columns.iter().position(|col| col.contains(window)) else {
++            return;
++        };
++        let new_idx = index.saturating_sub(1).min(self.columns.len() - 1);
++        if col_idx == new_idx {
++            return;
++        }
++
++        if col_idx == self.active_column_idx {
++            // The focused column: focus follows it, as with move-column-to-index.
++            self.move_column_to(new_idx, true);
++            return;
++        }
++
++        // Another column: take it out and put it back, which keeps the active column (and the
++        // view on it) and animates the columns in between.
++        let prev_screen_x = self.column_x(col_idx) - self.view_pos();
++        let column = self.remove_column_by_idx(col_idx, None);
++        self.add_column(Some(new_idx), column, false, None);
++        let new_screen_x = self.column_x(new_idx) - self.view_pos();
++        self.columns[new_idx].animate_move_x_from(prev_screen_x - new_screen_x);
++    }
++
+     fn move_column_to(&mut self, new_idx: usize, focus: bool) {
+         if self.active_column_idx == new_idx {
+             return;
+diff --git a/src/layout/workspace.rs b/src/layout/workspace.rs
+--- a/src/layout/workspace.rs
++++ b/src/layout/workspace.rs
+@@ -1117,6 +1117,13 @@
+         self.scrolling.move_column_to_index(index, focus);
+     }
+ 
++    pub fn move_column_with_window_to_index(&mut self, window: &W::Id, index: usize) {
++        if self.floating.has_window(window) {
++            return;
++        }
++        self.scrolling.move_column_with_window_to_index(window, index);
++    }
++
+     pub fn move_down(&mut self, focus: bool) -> bool {
+         if self.floating_is_active.get() {
+             self.floating.move_down();
